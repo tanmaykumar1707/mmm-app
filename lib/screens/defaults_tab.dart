@@ -1,13 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:provider/provider.dart';
 import '../services/state_provider.dart';
 import '../services/biometric_service.dart';
 import '../models/expense.dart';
 import '../utils/constants.dart';
 
-class DefaultsTab extends StatelessWidget {
-  const DefaultsTab({super.key});
+class DefaultsScreen extends StatelessWidget {
+  const DefaultsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -15,14 +16,29 @@ class DefaultsTab extends StatelessWidget {
     final defaults = sp.state.defaults;
     final total = defaults.fold(0.0, (s, e) => s + e.amount);
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(color: kPrimary, padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        child: Row(children: [
-          const Text('Default Expenses', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
-          const Spacer(),
-          Text(formatINRFull(total), style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
-        ])),
-      Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(
+        backgroundColor: kPrimary,
+        foregroundColor: Colors.white,
+        title: const Text('Settings',
+          style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700)),
+      ),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        const _AppLockSection(),
+        const SizedBox(height: 16),
+        _PeopleSection(sp: sp),
+        const SizedBox(height: 16),
+        _CashSourcesSection(sp: sp),
+        const SizedBox(height: 16),
+        // Default expenses header
+        Row(children: [
+          const Expanded(child: Text('Default Expenses',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kTextDark))),
+          Text(formatINRFull(total),
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kPrimary)),
+        ]),
+        const SizedBox(height: 8),
         Container(padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: kBlue.withValues(alpha: 0.08),
             border: Border.all(color: kBlue.withValues(alpha: 0.3)),
@@ -31,12 +47,7 @@ class DefaultsTab extends StatelessWidget {
             'These are copied to a new month when you tap "Copy Defaults to Start". '
             'Edit them to match your recurring monthly expenses.',
             style: TextStyle(fontSize: 13, color: kTextMid))),
-        const SizedBox(height: 16),
-        const _AppLockSection(),
-        const SizedBox(height: 16),
-        // People manager
-        _PeopleSection(sp: sp),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         // Default expenses list
         ...defaults.map((e) => Card(margin: const EdgeInsets.only(bottom: 8),
           child: ListTile(
@@ -103,8 +114,8 @@ class DefaultsTab extends StatelessWidget {
             )),
           ]))),
         ],
-      ])),
-    ]);
+      ]),
+    );
   }
 }
 
@@ -250,6 +261,106 @@ class _DefaultFormState extends State<_DefaultForm> {
           )),
         ]),
       ])),
+    );
+  }
+}
+
+// ── Cash Sources section (Settings) ──────────────────────────────────────────
+
+class _CashSourcesSection extends StatefulWidget {
+  final StateProvider sp;
+  const _CashSourcesSection({required this.sp});
+  @override
+  State<_CashSourcesSection> createState() => _CashSourcesSectionState();
+}
+
+class _CashSourcesSectionState extends State<_CashSourcesSection> {
+  final _ctrl = TextEditingController();
+  bool _adding = false;
+
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  void _add() {
+    final src = _ctrl.text.trim();
+    if (src.isEmpty) { setState(() => _adding = false); return; }
+    widget.sp.addCashSource(src);
+    _ctrl.clear();
+    setState(() => _adding = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = widget.sp.state.cashSources;
+    return Card(
+      child: Padding(padding: const EdgeInsets.all(14), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Cash Sources', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+              Text('Pluxee, Slice, UPI, etc.', style: TextStyle(fontSize: 12, color: kTextLight)),
+            ])),
+            if (!widget.sp.isReadOnly)
+              TextButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text('Add'),
+                onPressed: () => setState(() => _adding = true),
+              ),
+          ]),
+          if (sources.isEmpty && !_adding)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('No sources yet. Add Pluxee, Slice, etc.',
+                style: TextStyle(fontSize: 13, color: kTextLight)),
+            ),
+          if (sources.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: sources.map((src) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: kBg,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(src, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kTextDark)),
+                if (!widget.sp.isReadOnly) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.mediumImpact();
+                      widget.sp.deleteCashSource(src);
+                    },
+                    child: const Icon(Icons.close_rounded, size: 14, color: kTextLight),
+                  ),
+                ],
+              ]),
+            )).toList()),
+          ],
+          if (_adding) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: TextField(
+                controller: _ctrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. Pluxee, Slice, UPI',
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                onSubmitted: (_) => _add(),
+              )),
+              IconButton(icon: const Icon(Icons.check_circle_rounded, color: kPrimary), onPressed: _add),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, color: kTextLight),
+                onPressed: () => setState(() { _adding = false; _ctrl.clear(); }),
+              ),
+            ]),
+          ],
+        ],
+      )),
     );
   }
 }
