@@ -24,6 +24,7 @@ class _CardsTabState extends State<CardsTab> {
   }
 
   String get _key => monthKey(_year, _month);
+  String get _prevKey => _month == 1 ? monthKey(_year - 1, 12) : monthKey(_year, _month - 1);
 
   @override
   Widget build(BuildContext context) {
@@ -31,12 +32,15 @@ class _CardsTabState extends State<CardsTab> {
     final cards = sp.state.cards;
     final allTxns = cards.map((c) => sp.cardTxns(c.id, _key)).expand((t) => t).toList();
     final cashList = sp.cashTxns(_key);
+    final allCarriedOver = cards.map((c) => sp.cardTxns(c.id, _prevKey).where((t) => t.nextBill)).expand((t) => t).toList();
     final filteredCash = _filterPerson == null ? cashList : cashList.where((t) => t.spentBy == _filterPerson).toList();
 
     // Exclude paid txns from all totals
     final grandTotal = allTxns.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount) +
-        cashList.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount);
-    final thisBill = allTxns.where((t) => !t.nextBill && !t.paid).fold(0.0, (s, t) => s + t.amount);
+        cashList.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount) +
+        allCarriedOver.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount);
+    final thisBill = allTxns.where((t) => !t.nextBill && !t.paid).fold(0.0, (s, t) => s + t.amount)
+        + allCarriedOver.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount);
     final nextBill = allTxns.where((t) => t.nextBill && !t.paid).fold(0.0, (s, t) => s + t.amount);
     final cashTotal = cashList.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount);
 
@@ -54,6 +58,15 @@ class _CardsTabState extends State<CardsTab> {
           byPersonPaid[p] = (byPersonPaid[p] ?? 0) + t.amount;
         } else if (t.nextBill) {
           byPersonNext[p] = (byPersonNext[p] ?? 0) + t.amount;
+        } else {
+          byPersonThis[p] = (byPersonThis[p] ?? 0) + t.amount;
+        }
+      }
+      for (final t in sp.cardTxns(card.id, _prevKey).where((t) => t.nextBill)) {
+        if (_filterPerson != null && t.spentBy != _filterPerson) continue;
+        final p = t.spentBy.isEmpty ? 'Unknown' : t.spentBy;
+        if (t.paid) {
+          byPersonPaid[p] = (byPersonPaid[p] ?? 0) + t.amount;
         } else {
           byPersonThis[p] = (byPersonThis[p] ?? 0) + t.amount;
         }
@@ -153,7 +166,7 @@ class _CardsTabState extends State<CardsTab> {
               ),
             ],
           ]))),
-        ...cards.map((card) => _CardSection(card: card, monthKey: _key, filterPerson: _filterPerson, sp: sp)),
+        ...cards.map((card) => _CardSection(card: card, monthKey: _key, prevMonthKey: _prevKey, filterPerson: _filterPerson, sp: sp)),
         // Cash section
         _CashSection(monthKey: _key, cashTxns: filteredCash, allCash: cashList, sp: sp),
         const SizedBox(height: 80),
@@ -248,10 +261,10 @@ Widget _FilterPill(String label, bool active, VoidCallback onTap) => GestureDete
 );
 
 class _CardSection extends StatelessWidget {
-  final CreditCard card; final String monthKey;
+  final CreditCard card; final String monthKey; final String prevMonthKey;
   final String? filterPerson; final StateProvider sp;
   const _CardSection({required this.card, required this.monthKey,
-    required this.filterPerson, required this.sp});
+    required this.prevMonthKey, required this.filterPerson, required this.sp});
 
   Color _hexColor(String hex) {
     try {
@@ -263,10 +276,12 @@ class _CardSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = _hexColor(card.color);
     final allTxns = sp.cardTxns(card.id, monthKey);
+    final carriedOver = sp.cardTxns(card.id, prevMonthKey).where((t) => t.nextBill).toList();
     final txns = filterPerson == null ? allTxns : allTxns.where((t) => t.spentBy == filterPerson).toList();
-    final thisBillTxns = txns.where((t) => !t.nextBill).toList();
+    final carriedOverFiltered = filterPerson == null ? carriedOver : carriedOver.where((t) => t.spentBy == filterPerson).toList();
+    final thisMonthThisBill = txns.where((t) => !t.nextBill).toList();
     final nextBillTxns  = txns.where((t) => t.nextBill).toList();
-    final total = allTxns.fold(0.0, (s, t) => s + t.amount);
+    final total = allTxns.fold(0.0, (s, t) => s + t.amount) + carriedOver.fold(0.0, (s, t) => s + t.amount);
     final billKey = '${card.id}_$monthKey';
     final generated = sp.state.billGenerated[billKey] ?? false;
 
@@ -303,14 +318,17 @@ class _CardSection extends StatelessWidget {
         ]),
       ),
       // Transactions
-      if (txns.isEmpty)
+      if (txns.isEmpty && carriedOverFiltered.isEmpty)
         Padding(padding: const EdgeInsets.all(16),
           child: Text('No transactions', style: TextStyle(color: kTextLight.withValues(alpha: 0.7), fontSize: 13)))
       else
         Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: Column(children: [
-          if (thisBillTxns.isNotEmpty) ...[
-            _BillHeader('This Bill', thisBillTxns.fold(0.0, (s, t) => s + t.amount), kBlue),
-            ..._buildPersonGroupRows(thisBillTxns),
+          if (thisMonthThisBill.isNotEmpty || carriedOverFiltered.isNotEmpty) ...[
+            _BillHeader('This Bill',
+              thisMonthThisBill.fold(0.0, (s, t) => s + t.amount) +
+              carriedOverFiltered.fold(0.0, (s, t) => s + t.amount), kBlue),
+            ..._buildPersonGroupRows(thisMonthThisBill),
+            ..._buildPersonGroupRows(carriedOverFiltered, effectiveKey: prevMonthKey),
           ],
           if (nextBillTxns.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -331,7 +349,8 @@ class _CardSection extends StatelessWidget {
     ]));
   }
 
-  List<Widget> _buildPersonGroupRows(List<CardTxn> txns) {
+  List<Widget> _buildPersonGroupRows(List<CardTxn> txns, {String? effectiveKey}) {
+    final key = effectiveKey ?? monthKey;
     // Separate split groups from regular txns
     final splitGroups = <String, List<CardTxn>>{};
     final regularTxns = <CardTxn>[];
@@ -347,7 +366,7 @@ class _CardSection extends StatelessWidget {
 
     // Split groups shown as collapsible rows
     for (final group in splitGroups.values) {
-      widgets.add(_SplitGroupRow(txns: group, card: card, monthKey: monthKey, sp: sp));
+      widgets.add(_SplitGroupRow(txns: group, card: card, monthKey: key, sp: sp));
     }
 
     // Regular txns grouped by person
@@ -362,24 +381,40 @@ class _CardSection extends StatelessWidget {
             .compareTo(a.value.fold(0.0, (s, t) => s + t.amount)));
       for (final group in sorted) {
         if (sorted.length > 1 || splitGroups.isNotEmpty) {
-          final groupTotal = group.value.fold(0.0, (s, t) => s + t.amount);
-          widgets.add(_PersonGroupHeader(group.key, groupTotal));
+          final groupTotal   = group.value.fold(0.0, (s, t) => s + t.amount);
+          final groupPaid    = group.value.where((t) => t.paid).fold(0.0, (s, t) => s + t.amount);
+          final groupPending = group.value.where((t) => !t.paid).fold(0.0, (s, t) => s + t.amount);
+          widgets.add(_PersonGroupHeader(group.key, groupTotal, groupPaid, groupPending));
         }
-        widgets.addAll(group.value.map((t) => _TxnRow(t: t, card: card, monthKey: monthKey, sp: sp)));
+        widgets.addAll(group.value.map((t) => _TxnRow(t: t, card: card, monthKey: key, sp: sp)));
       }
     }
 
     return widgets;
   }
 
-  Widget _PersonGroupHeader(String name, double total) => Container(
+  Widget _PersonGroupHeader(String name, double total, double paid, double pending) => Container(
     padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
     child: Row(children: [
       const Icon(Icons.person_outline, size: 13, color: kTextLight),
       const SizedBox(width: 4),
-      Text(name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kTextMid)),
-      const Spacer(),
-      Text(formatINRFull(total), style: const TextStyle(fontSize: 12, color: kTextMid, fontWeight: FontWeight.w500)),
+      Expanded(child: Text(name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kTextMid),
+        overflow: TextOverflow.ellipsis)),
+      Text(formatINRFull(total), style: const TextStyle(fontSize: 12, color: kTextMid, fontWeight: FontWeight.w600)),
+      if (paid > 0) ...[
+        const SizedBox(width: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: kAccent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+          child: Text('Paid ${formatINRFull(paid)}', style: const TextStyle(fontSize: 10, color: kAccent, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(width: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: kWarn.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+          child: Text('Due ${formatINRFull(pending)}', style: const TextStyle(fontSize: 10, color: kWarn, fontWeight: FontWeight.w600)),
+        ),
+      ],
     ]),
   );
 
